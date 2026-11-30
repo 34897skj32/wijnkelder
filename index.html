@@ -119,7 +119,7 @@ details.mk summary{list-style:none;display:flex;gap:8px;align-items:center;paddi
 details.mk summary span{font-weight:400;color:var(--muted);font-size:13px;flex:1;text-align:right;display:flex;justify-content:flex-end;align-items:center;gap:4px}details.mk summary:after{content:'▸';color:var(--muted)}details.mk[open] summary:after{content:'▾'}
 details.mk[open]{padding-bottom:12px}details.mk .sec{border:0;padding:0;margin:0;background:none;box-shadow:none}details.mk .sec>h3{display:none}
 svg.glas{vertical-align:-6px;color:var(--ink);flex:none}.bdot{display:inline-block;width:10px;height:10px;border-radius:50%}
-.cdv-a{font-weight:700;border:1.5px solid var(--wine)!important;color:var(--wine)}.cdv-ok{background:#e3f0df!important;border-color:#bcd9be!important;color:var(--ok)}
+.cdv-a{font-weight:700;border:1.5px solid var(--wine)!important;color:var(--wine)}.cdv-l{color:var(--muted)}.cdv-ok{background:#e3f0df!important;border-color:#bcd9be!important;color:var(--ok)}
 .sec h3{font-size:15px;margin-bottom:8px}
 .note{border-left:3px solid var(--wine);padding:2px 0 2px 10px;margin:10px 0}
 .note.Liz{border-color:var(--liz)}
@@ -308,7 +308,7 @@ async function start(){
 /* snelle start: de laatste stand van de kelder staat op de telefoon; die zie je meteen, daarna ververst de app op de achtergrond.
    Zonder bereik blijft de laatste stand staan (alleen kijken). Na een wijziging haalt de app altijd verse gegevens op. */
 const CK='blanche_kelder_v1';
-function bewaarCache(){try{localStorage.setItem(CK,JSON.stringify({t:Date.now(),kelder:S.kelder,vakken:S.vakken,cap:S.cap,kv:S.kv,open:S.open,aj:S.aj}))}catch(e){}}
+function bewaarCache(){try{localStorage.setItem(CK,JSON.stringify({t:Date.now(),kelder:S.kelder,vakken:S.vakken,cap:S.cap,kv:S.kv,open:S.open,aj:S.aj,binnen:S.binnen}))}catch(e){}}
 function leesCache(){try{return JSON.parse(localStorage.getItem(CK)||'null')}catch(e){return null}}
 function cacheRegel(){if(!S.cacheT)return'';const d=new Date(S.cacheT).toLocaleString('nl-NL',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
   return S.offline?`<p class="sub" style="margin:4px 0 8px;color:var(--bad)">📴 Offline — je ziet de laatste stand van ${d}. Wijzigen kan zodra je weer bereik hebt.</p>`:`<p class="sub" style="margin:4px 0 8px">⏳ Laatste stand van ${d} — bijwerken…</p>`}
@@ -348,16 +348,18 @@ const match=w=>{if(S.kleur&&w.wijnkleur!==S.kleur)return false;if(!S.q)return tr
 
 /* ---------- kelder ---------- */
 async function kelderView(){
-  const G={zone:'Zone',kaart:'Kaart',status:'Drinkmoment',smaak:'Smaakmatch',prijs:'Prijs',kleur:'Kleur',land:'Land',stijl:'Stijl',betr:'Betrouwbaarheid'};
+  const G={zone:'Zone',kaart:'Kaart',nieuw:'Nieuw binnen',status:'Drinkmoment',smaak:'Smaakmatch',prijs:'Prijs',kleur:'Kleur',land:'Land',stijl:'Stijl',betr:'Betrouwbaarheid'};
   const nf=fAantal();
   $('#hsub').innerHTML=filterbar('Zoek in kelder…',`<div class="chips"><button class="chip fchip ${nf?'on2':''}" onclick="filterSheet()">⚙︎ Filter${nf?` <span class="fbadge">${nf}</span>`:''}</button>${Object.entries(G).map(([k,l])=>`<button class="chip ${S.groep===k?'on':''}" onclick="S.groep='${k}';ls.set('groep','${k}');drawKelder();this.parentNode.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c===this))">${l}</button>`).join('')}</div>`);
   if(!S.kelder){
     const c=!S.cacheGebruikt&&leesCache();S.cacheGebruikt=true;
-    if(c?.kelder){Object.assign(S,{kelder:c.kelder,vakken:c.vakken,cap:c.cap,kv:c.kv||[],open:c.open||[],aj:c.aj||{},cacheT:c.t});drawKelder()}
+    if(c?.kelder){Object.assign(S,{kelder:c.kelder,vakken:c.vakken,cap:c.cap,kv:c.kv||[],open:c.open||[],aj:c.aj||{},binnen:c.binnen||{},cacheT:c.t});drawKelder()}
     try{
       const qq=c?.kelder?async p=>{const {data,error}=await p;if(error)throw error;return data}:q;   // met opgeslagen stand: geen foutmelding bij geen bereik
       const [w,v,z]=await Promise.all([qq(sb.from('wijn_overzicht').select(COLS).gt('voorraad',0)),qq(sb.from('voorraad_per_vak').select('*')),qq(sb.from('bewaarzones').select('zone,capaciteit'))]);
-      const [kv,op,aj]=await Promise.all([sb.from('kastvakken').select('*'),sb.from('open_flessen').select('*').is('leeg_op',null),sb.from('andere_jaargang').select('*')]);
+      const [kv,op,aj,bi]=await Promise.all([sb.from('kastvakken').select('*'),sb.from('open_flessen').select('*').is('leeg_op',null),sb.from('andere_jaargang').select('*'),
+        sb.from('voorraadmutaties').select('wijn_id,datumtijd,reden').gt('aantal_delta',0).in('reden',['Aankoop','Inventarisatie']).order('datumtijd',{ascending:false}).limit(3000)]);
+      S.binnen={};(bi.data||[]).forEach(m=>{if(!S.binnen[m.wijn_id])S.binnen[m.wijn_id]={d:m.datumtijd,reden:m.reden}});
       S.kelder=w;S.vakken=v;S.cap=Object.fromEntries(z.map(x=>[x.zone,x.capaciteit]));
       S.kv=kv.data||[];S.open=op.data||[];S.aj={};(aj.data||[]).forEach(a=>{(S.aj[a.wijn_id]=S.aj[a.wijn_id]||{})[a.persoon]=a});
       S.cacheT=null;S.offline=false;bewaarCache();
@@ -401,6 +403,10 @@ function filterSheet(){if(!S.kelder)return;
   sheet(`<h2>Filters</h2><p class="sub">Combineer vrij: binnen een groep = óf, tussen groepen = én. Het getal is het aantal flessen.</p>${FG.map(sec).join('')}${kl}
   <div class="row fbar"><button class="btn sec2" style="flex:1" onclick="fWis()">Wis alles</button><button class="btn" style="flex:2" onclick="closeSheet();scrollTo(0,0)">Toon ${tot} fles${tot===1?'':'sen'}</button></div>`);
   const sh=$('#sh .sheet');if(sh&&y)sh.scrollTop=y}
+/* 'Nieuw binnen': laatst gekocht of toegevoegd bovenaan, per periode */
+function nieuwRegel(w){const b=S.binnen?.[w.wijn_id],is=issues(w);return `<span class="muted">${b?`${b.reden==='Aankoop'?'gekocht':'toegevoegd'} ${new Date(b.d).toLocaleDateString('nl-NL',{day:'numeric',month:'short'})}`:''}</span>${is.length?` · <span class="iss">⚠ ${esc(is[0])}</span>`:''}`}
+function binnenGroep(w){const b=S.binnen?.[w.wijn_id];if(!b)return 'Datum onbekend';const d=new Date(b.d),dg=(Date.now()-d)/864e5;
+  return dg<=7?'Laatste 7 dagen':dg<=31?'Laatste 30 dagen':d.toLocaleDateString('nl-NL',{month:'long',year:'numeric'}).replace(/^./,c=>c.toUpperCase())}
 function drawKelder(){
   const ws=S.kelder.filter(kmatch),zf=S.f.zone,tot=fTotaal();
   if(!S.kelder.length) return $('#main').innerHTML=`<div class="empty-state"><h3>Je kelder is nog leeg</h3>Tik op <b>+</b> om flessen toe te voegen die je nu in huis hebt.<br><br><button class="btn" onclick="addFlow()">Eerste fles toevoegen</button></div>`;
@@ -412,16 +418,18 @@ function drawKelder(){
   if(S.groep==='zone'){
     const W=Object.fromEntries(ws.map(w=>[w.wijn_id,w]));
     S.vakken.filter(v=>W[v.wijn_id]&&(!zf.length||zf.includes(v.zone))).forEach(v=>put(ZNAAM[v.zone]+(v.vak?' · '+v.vak:''),{w:W[v.wijn_id],n:v.aantal,z:v.zone}));
-  } else ws.forEach(w=>put(({kleur:w.wijnkleur,land:landNL(w.land)||'Onbekend',stijl:w.stijlfamilie||w.regionale_stijl||'Onbekende stijl',status:w.drinkstatus||'Nog geen drinkadvies',smaak:SM(w.smaakmatch),prijs:w.prijscategorie,betr:betrGroep(w)})[S.groep]||'Onbekend',{w,n:w.voorraad}));
+  } else if(S.groep==='nieuw'){ws.forEach(w=>put(binnenGroep(w),{w,n:w.voorraad}))}
+  else ws.forEach(w=>put(({kleur:w.wijnkleur,land:landNL(w.land)||'Onbekend',stijl:w.stijlfamilie||w.regionale_stijl||'Onbekende stijl',status:w.drinkstatus||'Nog geen drinkadvies',smaak:SM(w.smaakmatch),prijs:w.prijscategorie,betr:betrGroep(w)})[S.groep]||'Onbekend',{w,n:w.voorraad}));
   let keys=Object.keys(by);
   if(S.groep==='zone') keys.sort((a,b)=>ZONES.indexOf(by[a][0].z)-ZONES.indexOf(by[b][0].z)||a.localeCompare(b));
   else if(S.groep==='status') keys.sort((a,b)=>(PRIO[a]??9)-(PRIO[b]??9));
+  else if(S.groep==='nieuw') keys.sort((a,b)=>Math.max(...by[b].map(i=>+new Date(S.binnen?.[i.w.wijn_id]?.d||0)))-Math.max(...by[a].map(i=>+new Date(S.binnen?.[i.w.wijn_id]?.d||0))));
   else if(S.groep==='smaak'){const o=['JL','J','L','G',null].map(SM);keys.sort((a,b)=>o.indexOf(a)-o.indexOf(b))}
   else if(S.groep==='betr'){const o=['Vooral schatting — eerst controleren','Redelijk onderbouwd','Goed onderbouwd'];keys.sort((a,b)=>o.indexOf(a)-o.indexOf(b))}
   else if(ORD[S.groep]) keys.sort((a,b)=>ORD[S.groep].indexOf(a)-ORD[S.groep].indexOf(b)); else keys.sort();
   $('#main').innerHTML=cacheRegel()+fPills()+todoBox()+(S.q||fAantal()?'':openBlok()+vanavond())+`<p class="sub">${tot} flessen · ${ws.length} wijnen${fAantal()?' <span class="muted">(gefilterd)</span>':''}</p>`+(ws.length?'':'<div class="empty-state">Geen flessen met deze filters. <button class="chip" onclick="fWis()">Wis filters</button></div>')+keys.map(k=>{
-    const it=by[k].sort(S.groep==='betr'?(a,b)=>bscore(a.w).tot-bscore(b.w).tot||(b.w.prijs||0)-(a.w.prijs||0):(a,b)=>(PRIO[a.w.drinkstatus]??9)-(PRIO[b.w.drinkstatus]??9)||naam(a.w).localeCompare(naam(b.w)));
-    return `<div class="group"><h2>${esc(S.groep==='status'?DSN(k):k)}</h2><span>${it.reduce((a,i)=>a+i.n,0)} fl.</span></div>${S.groep==='status'&&FASE[k]?`<p class="sub" style="margin:-4px 0 8px">${FASE[k]}</p>`:''}<div class="list">${cluster(it).map(cl=>gcard(cl)||card(cl[0].w,`<span class="cnt">${cl[0].n}×</span> ${S.groep!=='zone'?esc(cl[0].w.locaties||''):''} ${stag(cl[0].w.drinkstatus)}${venster(cl[0].w)?`<br><span class="muted">${venster(cl[0].w)}</span>`:''}${S.groep==='betr'?'<br>'+betrMini(cl[0].w):''}`)).join('')}</div>`}).join('')+(S.groep==='betr'?`<p class="sub" style="margin-top:10px">💶 prijs · 🗓 drinkvenster · 🔎 gegevens — ● goed onderbouwd · ◐ redelijk · ○ schatting. Binnen elke groep staan de zwakste en duurste bovenaan: die eerst controleren (wijnkaart → 🔎 Aanvullen via internet, of ✎ zelf).</p>`:'');
+    const it=by[k].sort(S.groep==='nieuw'?(a,b)=>String(S.binnen?.[b.w.wijn_id]?.d||'').localeCompare(String(S.binnen?.[a.w.wijn_id]?.d||'')):S.groep==='betr'?(a,b)=>bscore(a.w).tot-bscore(b.w).tot||(b.w.prijs||0)-(a.w.prijs||0):(a,b)=>(PRIO[a.w.drinkstatus]??9)-(PRIO[b.w.drinkstatus]??9)||naam(a.w).localeCompare(naam(b.w)));
+    return `<div class="group"><h2>${esc(S.groep==='status'?DSN(k):k)}</h2><span>${it.reduce((a,i)=>a+i.n,0)} fl.</span></div>${S.groep==='status'&&FASE[k]?`<p class="sub" style="margin:-4px 0 8px">${FASE[k]}</p>`:''}<div class="list">${cluster(it).map(cl=>gcard(cl)||card(cl[0].w,`<span class="cnt">${cl[0].n}×</span> ${S.groep!=='zone'?esc(cl[0].w.locaties||''):''} ${stag(cl[0].w.drinkstatus)}${venster(cl[0].w)?`<br><span class="muted">${venster(cl[0].w)}</span>`:''}${S.groep==='betr'?'<br>'+betrMini(cl[0].w):''}${S.groep==='nieuw'?'<br>'+nieuwRegel(cl[0].w):''}`)).join('')}</div>`}).join('')+(S.groep==='betr'?`<p class="sub" style="margin-top:10px">💶 prijs · 🗓 drinkvenster · 🔎 gegevens — ● goed onderbouwd · ◐ redelijk · ○ schatting. Binnen elke groep staan de zwakste en duurste bovenaan: die eerst controleren (wijnkaart → 🔎 Aanvullen via internet, of ✎ zelf).</p>`:'');
 }
 
 function nVerplaats(){const W=Object.fromEntries(S.kelder.map(w=>[w.wijn_id,w]));return S.vakken.filter(v=>W[v.wijn_id]?.zone_advies&&W[v.wijn_id].zone_advies!==v.zone).reduce((a,v)=>a+v.aantal,0)}
@@ -468,15 +476,20 @@ function nHerschik(){try{const P=S.kv?.length?kastPlan():null;return P?P.units.f
 const nuOp=w=>w.voorraad>0&&(w.drinkstatus==='Over de top'||(w.drinkvenster_tot_jaar&&w.drinkvenster_tot_jaar<=new Date().getFullYear()&&w.drinkstatus!=='Laten liggen'));
 /* vensters die al online zijn nagekeken (ook zonder resultaat) komen niet opnieuw in de ronde: venster_gecheckt (bestand 33) */
 async function laadVcheck(){try{const {data,error}=await sb.from('wijnen').select('wijn_id,venster_gecheckt').not('venster_gecheckt','is',null);if(!error)S.vcheck={...(S.vcheck||{}),...Object.fromEntries((data||[]).map(r=>[r.wijn_id,r.venster_gecheckt]))}}catch(e){}return S.vcheck||{}}
-const venGecheckt=w=>/^(bron|eigen)/i.test(w.advies_bron||'')||!!(S.vcheck||{})[w.wijn_id];
+/* drie gradaties: 'zeker' = bron gevonden of door jou opgegeven · 'leeg' = online nagekeken, niets specifieks gevonden · 'open' = nog niet gecontroleerd */
+const venStaat=w=>/^(bron|eigen)/i.test(w.advies_bron||'')?'zeker':(S.vcheck||{})[w.wijn_id]?'leeg':'open';
+const venGecheckt=w=>venStaat(w)!=='open';
+const VTAG={zeker:'<span class="tag best" title="venster gecontroleerd (bron of door jou)">✓</span>',leeg:'<span class="tag" title="online nagekeken, niets specifieks gevonden">○</span>',open:'<span class="tag" style="opacity:.75" title="nog niet gecontroleerd">?</span>'};
 async function markeerGecheckt(id){const d=new Date().toISOString().slice(0,10);(S.vcheck=S.vcheck||{})[id]=d;try{await sb.from('wijnen').update({venster_gecheckt:d}).eq('wijn_id',id)}catch(e){}}
 async function nuOpLijst(){if(!S.kelder)await kelderView();await laadVcheck();const ws=(S.kelder||[]).filter(nuOp).sort((a,b)=>(a.drinkvenster_tot_jaar||0)-(b.drinkvenster_tot_jaar||0));
   // alleen wijnen die nog níet met een bron of door jou zijn gecontroleerd komen in de ronde (geen dubbel werk, geen dubbele kosten)
-  const gecontr=venGecheckt,open_=[...new Set(ws.filter(w=>!gecontr(w)).map(w=>w.wijn_id))],nw=open_.length,ng=new Set(ws.filter(gecontr).map(w=>w.wijn_id)).size;
+  const uniek=f=>[...new Set(ws.filter(f).map(w=>w.wijn_id))],open_=uniek(w=>venStaat(w)==='open'),leeg_=uniek(w=>venStaat(w)==='leeg'),nw=open_.length,nz=uniek(w=>venStaat(w)==='zeker').length;
   sheet(`<h2>Moet nu op</h2><p class="sub">Voorbij het drinkvenster of het venster eindigt dit jaar. Klopt het venster niet? Laat ze hieronder in één keer controleren, of geef bij het drinken de fase door.</p>
-  ${nw?`<button class="btn full" style="margin-top:10px" onclick="vensterRonde(${JSON.stringify(open_).replace(/"/g,"'")})">🗓 Controleer ${nw} nog niet gecontroleerde venster${nw===1?'':'s'} (±€${(nw*.03).toFixed(2).replace('.',',')})</button>${ng?`<p class="sub" style="margin-top:6px">${ng} wijn${ng===1?' is':'en zijn'} al gecontroleerd (✓) en ${ng===1?'wordt':'worden'} overgeslagen.</p>`:''}`
-   :`<p class="sub" style="margin-top:10px;color:var(--ok)"><b>✓ Alle vensters hiervan zijn al gecontroleerd</b> (met een bron, door jou, of online nagekeken zonder ander advies). Deze moeten dus echt op — of geef bij het drinken 'nog goed' door, dan schuift het venster op.</p>`}
-  <div class="list" style="margin-top:8px">${ws.map(w=>card(w,`${stag(w.drinkstatus)}${gecontr(w)?' <span class="tag best">✓ gecontroleerd</span>':''} · ${venster(w)}<br><span class="muted">📍 ${esc((w.locaties||'').split(',')[0].replace(/ \(\d+\)$/,''))}</span>`)).join('')}</div>`)}
+  <p class="sub" style="margin-top:8px">${VTAG.zeker} gecontroleerd ${nz} · ${VTAG.leeg} niets gevonden ${leeg_.length} · ${VTAG.open} nog niet ${nw}</p>
+  ${nw?`<button class="btn full" style="margin-top:8px" onclick="vensterRonde(${JSON.stringify(open_).replace(/"/g,"'")})">🗓 Controleer ${nw} wijn${nw===1?'':'en'} (±€${(nw*.03).toFixed(2).replace('.',',')})</button>`
+   :`<p class="sub" style="margin-top:8px;color:var(--ok)"><b>Alles is nagekeken.</b> Wat hier staat moet dus echt op — of geef bij het drinken 'nog goed' door.</p>`}
+  ${leeg_.length?`<p style="margin-top:6px"><button class="lnk" onclick="vensterRonde(${JSON.stringify(leeg_).replace(/"/g,"'")})">↻ 'niets gevonden' toch opnieuw zoeken (${leeg_.length})</button></p>`:''}
+  <div class="list" style="margin-top:8px">${ws.map(w=>card(w,`${stag(w.drinkstatus)} ${VTAG[venStaat(w)]} · ${venster(w)}<br><span class="muted">📍 ${esc((w.locaties||'').split(',')[0].replace(/ \(\d+\)$/,''))}</span>`)).join('')}</div>`)}
 function backupOud(){const b=ls.get('laatste_backup','');return !b||Date.now()-new Date(b).getTime()>30*864e5}
 function todoBox(){const nh=nHerschik(),nv=nh||nVerplaats(),nc=S.kelder.filter(w=>issues(w).length).length,today=new Date().toISOString().slice(0,10);
   const nop=S.kelder.filter(nuOp).reduce((a,w)=>a+w.voorraad,0),bk=backupOud();
@@ -894,6 +907,7 @@ async function detail(id){
   let KG={};if(notes.some(n=>FASE_UIT.includes(n.fase||'')))try{await laadSmaak();KG=kleurGem()}catch(e){}
   const dk=n=>n.drinkdatum_bevestigd||n.review_kalenderdatum||n.aangemaakt||'';notes.sort((a,b)=>dk(b).localeCompare(dk(a)));
   try{const {data:pwd}=await sb.from('wijnen').select('proefwijzer,proefwijzer_bron').eq('wijn_id',id);if(pwd?.[0])Object.assign(w,pwd[0])}catch(e){}
+  try{const {data:bs,error:be}=await sb.from('wijnen').select('beschrijving,beschrijving_bron').eq('wijn_id',id);if(!be&&bs?.[0])Object.assign(w,bs[0])}catch(e){}
   S.cur={w,vak,muts};
   const own=w.rating_jeroen!=null||w.rating_liz!=null;
   const pred=S.ik==='Liz'?w.likely_to_like_liz:w.likely_to_like_jeroen, betr=S.ik==='Liz'?w.match_betrouwbaarheid_liz:w.match_betrouwbaarheid_jeroen;
@@ -912,7 +926,7 @@ async function detail(id){
   const noteH=n=>`<div class="note ${n.persoon}"><b>${esc(n.persoon)} · ${f1(n.eigen_rating)}</b>${n.fase?` · ${esc(FICO[n.fase]||n.fase)}${n.eigen_rating!=null&&FASE_UIT.includes(n.fase)&&!teltMee(n,KG,w.wijnkleur)?' <span class="muted">· telt niet mee in je smaak</span>':''}`:''}${n.opnieuw_kopen?` · opnieuw kopen: ${esc(n.opnieuw_kopen)}`:''}<div>${esc(n.eigen_proefnotitie||'')}</div>${n.persoonlijke_notitie?`<small>${esc(n.persoonlijke_notitie)}</small>`:''}${PK.some(([k])=>n['proef_'+k])?`<small>${PK.filter(([k])=>n['proef_'+k]).map(([k,l])=>l+' '+n['proef_'+k]).join(' · ')}</small>`:''}<small>${esc(n.drinkdatum_bevestigd||n.review_kalenderdatum||(n.aangemaakt||'').slice(0,10))} · ${esc(n.bron)}</small></div>`;
   const pwH=proefwijzerHtml(w),bn={Hoog:3,Middel:2,Laag:1}[betr]||0;
   const meerJ=sib.length>1,ander=sib.filter(x=>x.wijn_id!==id),totaal=sib.some(x=>x.wijn_id===id)?sib.reduce((a,x)=>a+(x.voorraad||0),0):(w.voorraad||0);
-  if(!S.vcheck)await laadVcheck();const gecontroleerd=venGecheckt(w);
+  if(!S.vcheck)await laadVcheck();const vst=venStaat(w);
   const acts=[vak.length?`<button class="btn" onclick="pickDrink()"><em>🍷</em>Fles gedronken</button>`:'',vak.length&&!(S.open||[]).some(o=>o.wijn_id===id)?`<button class="btn sec2" onclick="openFlow()"><em>🫗</em>Openen / Coravin</button>`:'',`<button class="btn sec2" onclick="rateFlow('${id}')"><em>✍️</em>Beoordelen</button>`].filter(Boolean);
   $('#sh .sheet').innerHTML=`<button class="x" onclick="closeSheet()" aria-label="Sluiten">✕</button><div class="grab"></div>
   <div class="hero"><div class="lblw">${lbl(w)}<button class="edit2" onclick="editWine()" aria-label="Gegevens bewerken">✎</button></div><div style="flex:1;min-width:0"><h2>${esc(naam(w))}</h2><p class="sub">${esc([w.jaargang,w.regio,w.land].filter(Boolean).join(' · '))}</p>
@@ -925,10 +939,11 @@ async function detail(id){
   <div class="acts" style="grid-template-columns:repeat(${acts.length},1fr)">${acts.join('')}</div>
   <div class="sec"><h3>Drinkmoment & smaak</h3>${tl}
    ${w.match_toelichting?`<p class="sub" style="margin-top:6px">${glasIcoon(w,15)} ${esc(w.match_toelichting)}</p>`:''}
+   ${w.beschrijving?`<p style="margin-top:8px;font-size:14px;line-height:1.45">${esc(w.beschrijving)} <span class="muted" style="font-size:12px">— ${esc(String(w.beschrijving_bron||'').replace(/^Bron:\s*/,'').replace(/\s*\(via web.*$/,'').replace(/\s*\(\d{4}-\d\d-\d\d\)$/,''))}</span></p>`:''}
    ${mini.length?`<div class="mini" style="grid-template-columns:repeat(${mini.length},1fr)">${mini.map(([k,v])=>`<div>${k}<i><b style="width:${Math.min(5,v)*20}%;background:linear-gradient(90deg,${wkl(w)[1]},${wkl(w)[0]})"></b></i></div>`).join('')}</div>`:''}
    ${notes.length?noteH(notes[0])+(notes.length>1?`<details class="mk in" data-k="notes"><summary>Alle proefnotities<span>${notes.length}</span></summary>${notes.slice(1).map(noteH).join('')}</details>`:''):''}
    ${pwH?`<details class="mk in" data-k="pw"><summary>Proefwijzer<span>hoe herken je de fase</span></summary>${pwH}</details>`:''}
-   <p style="margin-top:10px"><button class="chip ${gecontroleerd?'cdv-ok':'cdv-a'}" id="cdv" onclick="checkVenster()">${gecontroleerd?'✓ Drinkvenster gecontroleerd':'🗓 Controleer drinkvenster'}</button></p></div>
+   <p style="margin-top:10px"><button class="chip ${vst==='zeker'?'cdv-ok':vst==='leeg'?'cdv-l':'cdv-a'}" id="cdv" onclick="checkVenster()">${vst==='zeker'?'✓ Drinkvenster gecontroleerd':vst==='leeg'?'○ Gecontroleerd — niets gevonden':'🗓 Controleer drinkvenster'}</button></p></div>
   <details class="mk" data-k="lijkt" id="lijktd"><summary>Lijkt op<span id="lijkth">${S.ik!=='Liz'&&w.toelichting_model?'basis voor verwacht':''}</span></summary>${S.ik!=='Liz'&&w.toelichting_model?`<p class="sub" style="margin-bottom:8px">📊 ${esc(w.toelichting_model.replace(/^Lijkt op:\s*/i,'Basis voor je verwachte cijfer: '))}</p>`:''}<div id="lijkt"></div></details>
   <div class="sec"><h3>In de kelder${totaal?` · ${totaal} fl.`:''}</h3>
    ${vak.length?vak.map((v,i)=>`<div class="loc"><div>${meerJ?`<b>${w.jaargang||'NV'}</b> · `:''}<b>${v.aantal}×</b> ${esc(ZNAAM[v.zone])}${v.vak?' · '+esc(v.vak):''}${w.zone_advies&&w.zone_advies!==v.zone?`<br><span class="iss">↔ advies: ${esc(w.zone_advies)}</span>`:''}</div><div class="row"><button class="btn sm sec2" onclick="fixFlow(${i})" title="Aantal corrigeren">±</button><button class="btn sm sec2" onclick="moveFlow(${i})">Verplaats</button><button class="btn sm" onclick="drinkFlow(${i})">Drinken</button></div></div>`).join(''):''}
@@ -1224,10 +1239,17 @@ async function verrijk(id,modus='volledig'){const {data,error}=await sb.function
   if(error){let msg=error.message;try{const b=await error.context.json();msg=b.fout||b.message||msg}catch(e){}throw new Error(msg)}
   if(data?.fout)throw new Error(data.fout);return data}
 async function naRekenen(){try{await sb.rpc('pas_drinkregels_toe');await sb.rpc('voorspel_smaak')}catch(e){}S.kelder=null}
-async function aanvullen(){const w=S.cur.w,btn=$('#aanv');if(btn){btn.disabled=true;btn.textContent='Claude zoekt… (±20–40 s)'}
-  try{const r=await verrijk(w.wijn_id,'volledig');await naRekenen();invalidate();
-    toast(r.gevonden?.length?'Gevonden: '+r.gevonden.join(' · '):(r.velden?.length?`${r.velden.length} gegevens aangevuld`:'Niets nieuws gevonden'));detail(w.wijn_id)}
-  catch(e){toast('Aanvullen mislukt: '+(e.message||e),1);if(btn){btn.disabled=false;btn.textContent='🔎 Aanvullen via internet'}}}
+async function aanvullen(){const w=S.cur.w,btn=$('#aanv');if(btn){btn.disabled=true;btn.innerHTML='<em>⏳</em>Claude zoekt… (±30 s)'}
+  try{const r=await verrijk(w.wijn_id,'volledig');await naRekenen();invalidate();aanvulResultaat(w,r)}
+  catch(e){toast('Aanvullen mislukt: '+(e.message||e),1);if(btn){btn.disabled=false;btn.innerHTML='<em>🔎</em>Aanvullen via internet'}}}
+/* resultaatscherm na 🔎 Aanvullen: wat er veranderde, wat bewust niet, en de bronnen */
+function aanvulResultaat(w,r){const wz=r.wijzig||[],no=r.nietOver||[],kop=(r.gevonden||[]).filter(g=>/gekoppeld/.test(g));
+  sheet(`<h2>Aangevuld via internet</h2><p class="sub">${esc(naam(w))} ${w.jaargang||''}</p>
+  ${kop.length?`<p style="margin-top:10px">🔗 ${esc(kop[0])} — je eerdere cijfers tellen nu mee.</p>`:''}
+  <div class="sec"><h3>Aangepast</h3>${wz.length?wz.map(x=>`<div class="vrow" style="display:block;padding:6px 0;border-top:1px solid var(--line)"><b style="font-size:13px">${esc(x.veld)}</b><br>${x.veld==='Over deze wijn'?esc(x.nieuw):`<span class="muted">${esc(x.oud)}</span> → ${esc(x.nieuw)}`}</div>`).join(''):(r.velden?.length?`<p class="sub">${r.velden.length} kleinere gegevens aangevuld.</p>`:'<p class="sub">Niets aangepast.</p>')}</div>
+  ${no.length?`<div class="sec"><h3>Niet aangepast</h3>${no.map(t=>`<p class="sub" style="margin:4px 0">• ${esc(t)}</p>`).join('')}</div>`:''}
+  ${r.bronnen?.length?`<div class="sec"><h3>Bronnen</h3>${r.bronnen.map(u=>{let h=u;try{h=new URL(u).hostname.replace(/^www\./,'')}catch(e){}return `<p class="sub" style="margin:3px 0"><a href="${esc(u)}" target="_blank" rel="noopener" style="color:var(--wine,inherit)">${esc(h)}</a></p>`}).join('')}</div>`:''}
+  <button class="btn full" style="margin-top:12px" onclick="detail('${w.wijn_id}')">Terug naar de wijn</button>`)}
 /* alleen het drinkvenster opzoeken; een eigen venster wordt nooit stil overschreven */
 async function checkVenster(){const w=S.cur.w,b=$('#cdv');if(b){b.disabled=true;b.textContent='Zoekt drinkadvies… (±20–30 s)'}
   try{const r=await verrijk(w.wijn_id,'venster');markeerGecheckt(w.wijn_id);
@@ -1362,10 +1384,12 @@ async function matchScan(it){
   const words=norm((it.producent||'')+' '+(it.wijnnaam||'')).replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(x=>x.length>=4&&!['chateau','domaine','bodegas','weingut','cuvee','reserve','grand','tinto','blanc','rouge','rosso','bianco'].includes(x)).sort((x,y)=>y.length-x.length).slice(0,3);
   let c=[];for(const wd of words){try{c=c.concat(await q(sb.from('wijnen').select('wijn_id,producent,wijnnaam_cuvee,jaargang,wijnkleur,regio,land,regionale_stijl,druiven,vivino_url,vivino_gemiddelde,etiketfoto_url,flesfoto_url,bewaarzone_advies').or(`producent.ilike.%${ilk(wd)}%,wijnnaam_cuvee.ilike.%${ilk(wd)}%`).limit(40)))}catch(e){}}
   const seen=new Map();c.forEach(x=>seen.set(x.wijn_id,x));
-  it.kand=[...seen.values()].map(x=>{const k=norm(naam(x));const hit=words.filter(wd=>k.includes(wd)).length;let s=hit*2;if(it.kleur&&x.wijnkleur===it.kleur)s+=1;const jm=!!(it.jaargang&&x.jaargang===+it.jaargang);if(jm)s+=3;return {x,s,jm,hit}}).filter(o=>o.hit>=1&&o.s>=3).sort((p,q2)=>q2.s-p.s||(q2.jm-p.jm));it.kand=it.kand.filter(o=>o.s>=it.kand[0].s-2).slice(0,3);
+  const pw=norm(it.producent||'').replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(x=>x.length>=4&&!['chateau','domaine','bodegas','bodega','weingut','cantina','tenuta','vineyards','winery','estate','maison'].includes(x));
+  it.kand=[...seen.values()].map(x=>{const k=norm(naam(x));const hit=words.filter(wd=>k.includes(wd)).length;let s=hit*2;const kl=!!(it.kleur&&x.wijnkleur===it.kleur);if(kl)s+=1;
+    const prod=!!(pw.length&&pw.some(wd=>norm(x.producent||'').includes(wd)));if(prod)s+=4;const jm=!!(it.jaargang&&x.jaargang===+it.jaargang);if(jm)s+=3;return {x,s,jm,hit,prod,kl}}).filter(o=>o.hit>=1&&o.s>=3).sort((p,q2)=>q2.s-p.s||(q2.jm-p.jm));it.kand=it.kand.filter(o=>o.s>=it.kand[0].s-2).slice(0,3);
   const b=it.kand[0];
   if(b&&b.s>=5&&(b.jm||!it.jaargang||!b.x.jaargang))it.keuze='w:'+b.x.wijn_id;
-  else if(b&&b.s>=4&&it.jaargang)it.keuze='j:'+b.x.wijn_id;   // zelfde wijn, andere jaargang
+  else if(b&&it.jaargang&&b.prod&&b.kl&&b.hit>=2)it.keuze='j:'+b.x.wijn_id;   // zelfde wijn, andere jaargang (alleen bij duidelijke overeenkomst; anders kiest Claude straks bij het aanvullen)
 }
 function scanSet(i,k,v){const it=S.scan.items[i];it[k]=v;renderScan()}
 function renderScan(){const s=S.scan,ZK=w=>recZone({wijnkleur:w.kleur});
@@ -1378,8 +1402,8 @@ function renderScan(){const s=S.scan,ZK=w=>recZone({wijnkleur:w.kleur});
       <div><span${on('wijnnaam')}>${esc(it.wijnnaam||'')}</span> · <span${on('jaargang')}>${it.jaargang||'jaargang ?'}</span> · <span${on('kleur')}>${esc(it.kleur||'')}</span></div>
       <p class="sub">${esc([it.regio,landNL(it.land),it.druiven].filter(Boolean).join(' · '))}</p>
       <div class="seg" style="margin-top:8px">${it.kand.map(o=>opt('w:'+o.x.wijn_id,`✓ ${esc(naam(o.x))} ${o.x.jaargang||'NV'}${o.jm?' <span class="muted">(zelfde jaargang)</span>':''}`)).join('')}
-        ${it.kand[0]&&it.jaargang&&!it.kand.some(o=>o.jm)?opt('j:'+it.kand[0].x.wijn_id,`＋ ${it.jaargang} toevoegen als nieuwe jaargang van ${esc(naam(it.kand[0].x))}`):''}
-        ${opt('nieuw','＋ Nieuwe wijn aanmaken')}${opt('skip','✗ Overslaan')}</div>
+        ${it.jaargang&&!it.kand.some(o=>o.jm)?(()=>{const zien=new Set();return it.kand.filter(o=>{const k=norm(naam(o.x));if(zien.has(k))return false;zien.add(k);return true}).slice(0,3).map(o=>opt('j:'+o.x.wijn_id,`＋ ${it.jaargang} als nieuwe jaargang van ${esc(naam(o.x))} <span class="muted">(${o.x.jaargang||'NV'})</span>`)).join('')})():''}
+        ${opt('nieuw','＋ Nieuwe wijn aanmaken <span class="muted">(Claude zoekt straks zelf of het een andere jaargang is van een wijn die je al kent)</span>')}${opt('skip','✗ Overslaan')}</div>
       ${it.keuze==='nieuw'?`<div class="row" style="margin-top:6px"><input class="inp" style="flex:2" value="${esc(it.producent||'')}" placeholder="Producent" onchange="S.scan.items[${i}].producent=this.value"><input class="inp" style="flex:1" value="${it.jaargang||''}" inputmode="numeric" placeholder="Jaar" onchange="S.scan.items[${i}].jaargang=parseInt(this.value)||null"></div><input class="inp" style="margin-top:6px" value="${esc(it.wijnnaam||'')}" placeholder="Wijnnaam" onchange="S.scan.items[${i}].wijnnaam=this.value">`:''}
       ${it.keuze!=='skip'?`<div class="row" style="margin-top:10px;align-items:center"><div class="stepper"><button onclick="scanSet(${i},'aantal',Math.max(1,${it.aantal}-1))">−</button><b>${it.aantal}</b><button onclick="scanSet(${i},'aantal',${it.aantal}+1)">+</button></div>
         <div class="seg" style="flex:1">${ZONES.map(z=>`<button class="${(it.zone||ZK(it))===z?'on':''}" style="min-width:0;padding:8px 4px" onclick="scanSet(${i},'zone','${z}')">${z}</button>`).join('')}</div></div>
@@ -1455,7 +1479,7 @@ async function addForm(w){
       toast(`${n} fles${n>1?'sen':''} toegevoegd`);invalidate();closeSheet();S.tab='kelder';ls.set('tab','kelder');render();
     }catch(err){e.target.disabled=false}};
 }
-const VERSIE='2026-11-18a';
+const VERSIE='2026-11-30b';
 // Updatecheck: haalt de live versie op zonder cache; bij een nieuwere versie herlaadt de app zichzelf (ook vanaf het beginscherm)
 async function checkUpdate(){try{const t=await (await fetch(location.pathname+'?u='+Date.now(),{cache:'no-store'})).text();
   const m=t.match(/const VERSIE='([^']+)'/);if(m&&m[1]!==VERSIE){toast('Nieuwe versie — even herladen…');setTimeout(()=>location.replace(location.pathname+'?v='+m[1]),800)}}catch(e){}}
